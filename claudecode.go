@@ -38,6 +38,8 @@ type claudeLoginID struct {
 	AccountUUID           string `json:"accountUuid"`
 	OrganizationUUID      string `json:"organizationUuid"`
 	RefreshTokenExpiresAt int64  `json:"refreshTokenExpiresAt"`
+	// RefreshToken is empty once Claude Code gives up on a login ("Login expired"); such a login is not worth saving.
+	RefreshToken string `json:"refreshToken"`
 }
 
 // claudeAccountInfo is the part of Claude Code's oauthAccount block this tool reads.
@@ -64,9 +66,10 @@ func (l *claudeLogin) same(other *claudeLogin) bool {
 		l.id.OrganizationUUID == other.id.OrganizationUUID
 }
 
-// expired reports a refresh token past its recorded lifetime; Claude Code could then only start a browser login.
+// expired reports a login Claude Code can only renew with a browser login: no refresh token, or one past its lifetime.
 func (l *claudeLogin) expired(now time.Time) bool {
-	return l.id.RefreshTokenExpiresAt > 0 && now.After(time.UnixMilli(l.id.RefreshTokenExpiresAt))
+	return l.id.RefreshToken == "" ||
+		(l.id.RefreshTokenExpiresAt > 0 && now.After(time.UnixMilli(l.id.RefreshTokenExpiresAt)))
 }
 
 func (l *claudeLogin) label() string {
@@ -246,6 +249,10 @@ func (c *client) loadClaudeLogins() (*claudeLogins, error) {
 	if err != nil {
 		return nil, err
 	}
+	if active.expired(time.Now()) {
+		// Saving it would overwrite a copy that may still work with one Claude Code can no longer use.
+		return &claudeLogins{saved: saved}, nil
+	}
 	stored, err := c.saveLogin(active, saved)
 	if err != nil {
 		return nil, err
@@ -421,8 +428,7 @@ func (c *client) switchClaudeCode(query string, accounts []*account) (switchOutc
 		return out, fmt.Errorf("%s has no matching %s: /login with that account in Claude Code once", target.dir, savedAccountFile)
 	}
 	if target.expired(time.Now()) {
-		return out, fmt.Errorf("the saved login of %s expired on %s: /login with it in Claude Code again",
-			target.label(), time.UnixMilli(target.id.RefreshTokenExpiresAt).Format(time.DateOnly))
+		return out, fmt.Errorf("the saved login of %s has expired: /login with it in Claude Code again", target.label())
 	}
 	if err := setJSONKey(c.claudeCredentials, oauthKey, target.oauth, false); err != nil {
 		return out, err

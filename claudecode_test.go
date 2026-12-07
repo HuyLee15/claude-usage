@@ -202,6 +202,28 @@ func TestSwitchRefusesAnExpiredSavedLogin(t *testing.T) {
 	}
 }
 
+func TestAnExpiredActiveLoginNeverOverwritesItsSavedCopy(t *testing.T) {
+	c := newTestClient(t)
+	loginAs(t, c, "acc-a", "a@example.com", "ra-1")
+	if _, err := c.claudeLogins(); err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code blanks the tokens when it gives up on a login and shows "Login expired".
+	writeFile(t, c.claudeCredentials, fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,`+
+		`"accountUuid":"acc-a","organizationUuid":%q}}`, orgID))
+
+	logins, err := c.claudeLogins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := savedRefresh(t, c, "a@example.com"); got != "ra-1" {
+		t.Fatalf("saved copy = %q, want the working ra-1", got)
+	}
+	if logins.active != nil {
+		t.Fatalf("an expired login was reported as the active saved one: %s", logins.active.label())
+	}
+}
+
 func TestSwitchRefusesASavedLoginWithoutAccountDetails(t *testing.T) {
 	c := newTestClient(t)
 	writeFile(t, filepath.Join(c.loginsDir, "bare", savedOAuthFile), fmt.Sprintf(`{"claudeAiOauth":%s}`,

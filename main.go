@@ -278,9 +278,9 @@ func listClaudeLogins(logins *claudeLogins, accounts []*account) {
 		valid := "login valid, no expiry recorded"
 		if at := login.id.RefreshTokenExpiresAt; at > 0 {
 			valid = "login valid until " + time.UnixMilli(at).Format(time.DateOnly)
-			if login.expired(time.Now()) {
-				valid = "login expired " + time.UnixMilli(at).Format(time.DateOnly)
-			}
+		}
+		if login.expired(time.Now()) {
+			valid = "login expired: /login with it in Claude Code again"
 		}
 		fmt.Printf("%s %-10s %-32s %-24s %s\n", mark, names[login.dir], filepath.Base(login.dir), login.info.OrganizationName, valid)
 	}
