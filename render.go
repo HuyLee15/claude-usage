@@ -134,12 +134,15 @@ type resultJSON struct {
 	Stale     bool       `json:"stale,omitempty"`
 	Error     string     `json:"error,omitempty"`
 	FetchedAt *time.Time `json:"fetched_at,omitempty"`
+	// ClaudeCode is "active" when Claude Code uses this account now, "saved" when `switch` can move it here.
+	ClaudeCode string `json:"claude_code,omitempty"`
 }
 
-func toJSON(results []result) []resultJSON {
+// toJSON shapes results for scripts and the panel; claudeCode maps account names to their Claude Code state.
+func toJSON(results []result, claudeCode map[string]string) []resultJSON {
 	out := make([]resultJSON, 0, len(results))
 	for _, r := range results {
-		item := resultJSON{Name: r.Account.Name, Email: r.Account.Email, Usage: r.Usage}
+		item := resultJSON{Name: r.Account.Name, Email: r.Account.Email, Usage: r.Usage, ClaudeCode: claudeCode[r.Account.Name]}
 		if r.Usage != nil {
 			item.FetchedAt = &r.FetchedAt
 		}
@@ -152,10 +155,10 @@ func toJSON(results []result) []resultJSON {
 	return out
 }
 
-func writeJSON(w io.Writer, results []result) error {
+func writeJSON(w io.Writer, results []result, claudeCode map[string]string) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(toJSON(results)); err != nil {
+	if err := enc.Encode(toJSON(results, claudeCode)); err != nil {
 		return fmt.Errorf("encode results: %w", err)
 	}
 	return nil

@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -26,15 +28,22 @@ Usage:
                                          add (or re-authorize) an account via browser login
   claude-usage list                      list stored accounts
   claude-usage remove <name>             forget an account
+  claude-usage switch [--json]           list the Claude Code logins saved on this machine
+  claude-usage switch <name|email|folder>
+                                         make Claude Code use that login (restart running sessions after)
+  claude-usage switch --save             save the current Claude Code login now (do it before /login)
   claude-usage serve [--addr 127.0.0.1:8787] [--interval 60s]
                                          local web dashboard
   claude-usage version
 
 Results are cached for CLAUDE_USAGE_CACHE_TTL; --force skips that window but never a rate-limit backoff.
+Every check also saves the login Claude Code is using, so switching back never needs a browser login.
 
 Environment:
   CLAUDE_USAGE_CONFIG_DIR   where accounts.json and cache.json live (default: <user config dir>/claude-usage)
   CLAUDE_USAGE_CACHE_TTL    how long a fetched result is reused (default 60s)
+  CLAUDE_USAGE_LOGINS_DIR   where saved Claude Code logins live (default ~/.claude-accounts)
+  CLAUDE_CONFIG_DIR         Claude Code's own config dir, honoured the way Claude Code does
   CLAUDE_USAGE_USER_AGENT   User-Agent for the usage endpoint (default claude-code/<version>)
   CLAUDE_USAGE_OAUTH_USER_AGENT
                             User-Agent for the token endpoint (default axios/<version>)
@@ -74,6 +83,8 @@ func run(args []string) error {
 		return runList(cli)
 	case "remove":
 		return runRemove(cli, args)
+	case "switch":
+		return runSwitch(cli, args)
 	case "serve":
 		return runServe(ctx, cli, args)
 	case "version":
@@ -103,8 +114,17 @@ func runCheck(ctx context.Context, cli *client, args []string) error {
 	if err != nil {
 		return err
 	}
+	accounts := make([]*account, 0, len(results))
+	for _, r := range results {
+		accounts = append(accounts, r.Account)
+	}
+	claudeCode, err := cli.claudeCodeStates(accounts)
+	if err != nil {
+		// Usage still prints; only the switch actions go missing.
+		fmt.Fprintln(os.Stderr, "claude code login:", err)
+	}
 	if *asJSON {
-		return writeJSON(os.Stdout, results)
+		return writeJSON(os.Stdout, results, claudeCode)
 	}
 	renderTable(os.Stdout, results, colorEnabled())
 	return nil
@@ -183,4 +203,86 @@ func runServe(ctx context.Context, cli *client, args []string) error {
 		return errors.New("interval must be at least 10s")
 	}
 	return serve(ctx, cli, *addr, *interval)
+}
+
+func runSwitch(cli *client, args []string) error {
+	fs := flag.NewFlagSet("switch", flag.ContinueOnError)
+	save := fs.Bool("save", false, "only save the login Claude Code is using now")
+	asJSON := fs.Bool("json", false, "print the saved logins as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 1 || (*save && fs.NArg() > 0) || (*asJSON && (*save || fs.NArg() > 0)) {
+		return errors.New("usage: claude-usage switch [--json | --save | <name|email|folder>]")
+	}
+	st, err := openStore(cli.accountsPath())
+	if err != nil {
+		return err
+	}
+	accounts := st.list()
+	if *save || fs.NArg() == 0 {
+		logins, err := cli.claudeLogins()
+		if err != nil {
+			return err
+		}
+		if *save {
+			if logins.active == nil {
+				return errNoClaudeCodeLogin
+			}
+			fmt.Printf("Saved the Claude Code login of %s in %s\n", logins.active.label(), logins.active.dir)
+			return nil
+		}
+		if *asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(logins.toJSON(accounts))
+		}
+		listClaudeLogins(logins, accounts)
+		return nil
+	}
+	out, err := cli.switchClaudeCode(fs.Arg(0), accounts)
+	if err != nil {
+		return err
+	}
+	if !out.changed {
+		fmt.Printf("Claude Code already uses %s\n", out.to.label())
+		return nil
+	}
+	msg := "Claude Code now uses " + out.to.label()
+	if out.from != nil {
+		msg += "; " + out.from.label() + " stays saved"
+	}
+	switch running := runningClaudeCode(); {
+	case running > 0:
+		msg += fmt.Sprintf(". Restart the %d running Claude Code session(s) to pick it up.", running)
+	case running < 0:
+		msg += ". Restart any running Claude Code session to pick it up."
+	default:
+		msg += "."
+	}
+	fmt.Println(msg)
+	return nil
+}
+
+func listClaudeLogins(logins *claudeLogins, accounts []*account) {
+	if len(logins.saved) == 0 {
+		fmt.Println("no saved Claude Code logins yet: every check saves the active one, or run `claude-usage switch --save`")
+		return
+	}
+	names := logins.accountNames(accounts)
+	for _, login := range logins.saved {
+		mark := " "
+		if logins.active != nil && login.same(logins.active) {
+			mark = "*"
+		}
+		valid := "login valid, no expiry recorded"
+		if at := login.id.RefreshTokenExpiresAt; at > 0 {
+			valid = "login valid until " + time.UnixMilli(at).Format(time.DateOnly)
+			if login.expired(time.Now()) {
+				valid = "login expired " + time.UnixMilli(at).Format(time.DateOnly)
+			}
+		}
+		fmt.Printf("%s %-10s %-32s %-24s %s\n", mark, names[login.dir], filepath.Base(login.dir), login.info.OrganizationName, valid)
+	}
+	fmt.Println("* = in use by Claude Code. Switch with `claude-usage switch <name|email|folder>`, then restart Claude Code.")
 }

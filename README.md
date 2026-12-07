@@ -70,7 +70,9 @@ same data as JSON at `/api/usage`.
 
 A GNOME Shell extension (GNOME 45 to 48) puts every account on the top bar, e.g. `be1 76%·w100%  be2 22%  be3 100%`.
 The number is the 5-hour usage; `·wNN%` is appended when the weekly window is at 90 % or more, and the colour
-follows whichever of the two is fuller. Click it for the full breakdown, reset times, and a "Refresh now" item.
+follows whichever of the two is fuller. Click it for 5-hour and weekly bars with reset times, a **Claude Code** submenu that
+switches Claude Code between saved logins (see below), and a "Refresh now" item. `▸` before a name marks the account
+Claude Code uses right now.
 
 ```sh
 make install              # the extension calls this binary
@@ -82,6 +84,29 @@ out and back in. `make uninstall-extension` removes it again.
 
 The extension only runs `claude-usage --json` every 2 minutes and when the menu opens. Tokens, the cache and the
 rate-limit backoff all stay in the CLI, so the panel, the dashboard and a terminal can run at the same time.
+
+## Switch Claude Code between accounts
+
+Claude Code holds one login at a time, and `/login` with another account throws the old one away, so coming back
+normally means another browser login. Every check (CLI, panel, `switch`) saves the login Claude Code is using to
+`~/.claude-accounts/<email>/` (mode 0600), and `switch` puts a saved one back:
+
+```sh
+claude-usage switch            # saved logins; * marks the one Claude Code uses
+claude-usage switch be2        # a claude-usage account name, an email, or a folder name from the list
+claude-usage switch --save     # save the current login right now
+```
+
+- **Add an account:** run `claude-usage switch --save` (or open the panel menu), then `/login` with the new account
+  in Claude Code. The next check saves that one too.
+- **After a switch, restart running Claude Code sessions.** A running session keeps the token it already loaded. If
+  one of them writes its old token back later, the next check files it under its own account again (nothing is
+  lost) and Claude Code is back on that account; close it and switch again.
+- Only `claudeAiOauth` in `~/.claude/.credentials.json` and `oauthAccount` in `~/.claude.json` change. MCP tokens and
+  every other setting stay as they are. `CLAUDE_CONFIG_DIR` is honoured the way Claude Code honours it.
+- These are Claude Code's own grants, separate from the ones `claude-usage login` creates, so a login can be
+  switched to even when it has no usage row. A saved login whose refresh token expired needs one `/login` again.
+- macOS keeps the Claude Code login in the Keychain, which `switch` does not touch.
 
 ## How it works
 
@@ -109,6 +134,7 @@ rate-limit backoff all stay in the CLI, so the panel, the dashboard and a termin
 |---------------------------|----------------------------------|------------------------------------------|
 | `CLAUDE_USAGE_CONFIG_DIR` | `<user config dir>/claude-usage` | where `accounts.json` and `cache.json` live |
 | `CLAUDE_USAGE_CACHE_TTL`  | `60s`                            | how long a fetched result is reused      |
+| `CLAUDE_USAGE_LOGINS_DIR` | `~/.claude-accounts`             | where saved Claude Code logins live      |
 | `CLAUDE_USAGE_USER_AGENT` | `claude-code/2.1.285`            | User-Agent for the usage endpoint        |
 | `CLAUDE_USAGE_OAUTH_USER_AGENT` | `axios/1.15.2`             | User-Agent for the token endpoint        |
 | `CLAUDE_USAGE_DEBUG`      | unset                            | log every HTTP exchange to stderr (no tokens) |

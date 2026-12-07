@@ -117,7 +117,7 @@ func (d *dashboard) handleIndex(w http.ResponseWriter, r *http.Request) {
 func (d *dashboard) handleJSON(w http.ResponseWriter, r *http.Request) {
 	results, _, _ := d.snapshot()
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(toJSON(results)); err != nil {
+	if err := json.NewEncoder(w).Encode(toJSON(results, nil)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

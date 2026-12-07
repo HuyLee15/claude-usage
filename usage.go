@@ -73,6 +73,10 @@ type client struct {
 	configDir  string
 	cacheTTL   time.Duration
 	debug      bool
+	// claudeCredentials, claudeConfig and loginsDir locate Claude Code's login and the saved copies `switch` uses.
+	claudeCredentials string
+	claudeConfig      string
+	loginsDir         string
 	// refreshMu serializes token refreshes: the token endpoint is far stricter than the usage endpoint,
 	// and every account tends to expire in the same minute.
 	refreshMu sync.Mutex
@@ -88,6 +92,10 @@ func newClient(cfg settings) *client {
 		configDir:  cfg.configDir,
 		cacheTTL:   cfg.cacheTTL,
 		debug:      cfg.debug,
+
+		claudeCredentials: cfg.claudeCredentials,
+		claudeConfig:      cfg.claudeConfig,
+		loginsDir:         cfg.loginsDir,
 	}
 }
 
